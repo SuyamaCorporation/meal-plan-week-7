@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>週次献立 7日 × 3食</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+  :focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+</style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen">
+<header class="border-b border-slate-700 px-6 py-4">
+  <h1 class="text-2xl font-bold text-amber-400">週次献立 7日 × 3食</h1>
+  <p class="text-sm text-slate-400">プリセット30種 + 自由入力 + 買い物リスト自動生成 + Markdown 出力</p>
+</header>
+
+<div class="mx-4 mt-3 px-4 py-2 bg-slate-800 border border-slate-600 rounded text-slate-200 text-sm" role="note">
+  栄養価・カロリーは別途確認推奨。食物アレルギー・特定疾患の方は医師/管理栄養士の指示に従ってください。娯楽・献立補助用途のみ。
+</div>
+
+<main class="max-w-6xl mx-auto px-4 py-4 space-y-5">
+
+  <!-- 週切替 -->
+  <section class="bg-slate-800 rounded-lg border border-slate-700 p-4">
+    <div class="flex flex-wrap gap-2 items-center">
+      <label for="week-sel" class="text-sm text-slate-300">週:</label>
+      <select id="week-sel" class="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm" aria-label="週選択"></select>
+      <button id="week-rename" class="bg-slate-700 hover:bg-slate-600 text-xs rounded px-3 py-1.5" aria-label="週名称変更">名称変更</button>
+      <button id="week-clear" class="bg-rose-700 hover:bg-rose-600 text-xs rounded px-3 py-1.5" aria-label="週データ削除">このプランをリセット</button>
+    </div>
+  </section>
+
+  <!-- グリッド -->
+  <section class="bg-slate-800 rounded-lg border border-slate-700 p-4 overflow-x-auto">
+    <h2 class="font-semibold mb-3 text-amber-300">献立グリッド</h2>
+    <table class="w-full text-sm border-collapse">
+      <thead>
+        <tr class="text-amber-200 text-xs">
+          <th class="text-left p-1">曜日</th>
+          <th class="text-left p-1">朝</th>
+          <th class="text-left p-1">昼</th>
+          <th class="text-left p-1">夕</th>
+        </tr>
+      </thead>
+      <tbody id="grid-body"></tbody>
+    </table>
+  </section>
+
+  <!-- 買い物リスト -->
+  <section class="bg-slate-800 rounded-lg border border-slate-700 p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <h2 class="font-semibold text-amber-300">買い物リスト（自動生成）</h2>
+      <div class="flex gap-2">
+        <button id="btn-shop" class="bg-amber-600 hover:bg-amber-500 text-xs rounded px-3 py-1.5" aria-label="買い物リスト生成">リスト生成</button>
+        <button id="btn-md" class="bg-slate-700 hover:bg-slate-600 text-xs rounded px-3 py-1.5" aria-label="Markdown出力">Markdown 出力</button>
+      </div>
+    </div>
+    <div id="shop-list" class="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm"></div>
+    <pre id="md-out" class="hidden mt-3 bg-slate-950 border border-slate-700 rounded p-3 text-xs whitespace-pre-wrap"></pre>
+  </section>
+
+  <!-- プリセット一覧表示 -->
+  <section class="bg-slate-800 rounded-lg border border-slate-700 p-4">
+    <h2 class="font-semibold mb-2 text-amber-300">プリセット一覧（30種・参考）</h2>
+    <div id="preset-show" class="text-xs text-slate-400 grid grid-cols-2 md:grid-cols-3 gap-x-3 gap-y-1"></div>
+  </section>
+
+</main>
+
+<footer class="px-6 py-3 text-xs text-slate-500 border-t border-slate-700 mt-4">
+  静的 SPA・Tailwind CDN のみ・外部送信ゼロ・localStorage 永続化
+</footer>
+
+<script>
+'use strict';
+(function(){
+  const STORAGE_KEY = 'app720-weeks';
+  const ACTIVE_KEY = 'app720-active';
+  const MAX_WEEKS = 5;
+  const DAYS = ['月','火','水','木','金','土','日'];
+  const SLOTS = ['morning','lunch','dinner'];
+  const SLOT_JP = { morning: '朝', lunch: '昼', dinner: '夕' };
+  const $ = id => document.getElementById(id);
+
+  // プリセット30種（公知一般料理名・和/洋/中バランス）
+  // [料理名, 材料カンマ区切り]
+  const PRESETS = [
+    // 和食 (10)
+    ['ご飯と味噌汁', '米,味噌,豆腐,ねぎ,だし'],
+    ['焼き魚定食', 'さば,大根,米,味噌,豆腐'],
+    ['親子丼', '鶏もも肉,卵,玉ねぎ,米,だし,醤油'],
+    ['牛丼', '牛肉,玉ねぎ,米,醤油,砂糖'],
+    ['豚の生姜焼き', '豚ロース,生姜,玉ねぎ,キャベツ,米'],
+    ['肉じゃが', 'じゃがいも,人参,玉ねぎ,牛肉,醤油'],
+    ['ちらし寿司', '米,酢,卵,きゅうり,海苔'],
+    ['お茶漬け', '米,鮭,海苔,お茶,ごま'],
+    ['天ぷらうどん', 'うどん,えび,かぼちゃ,だし,ねぎ'],
+    ['鍋焼きうどん', 'うどん,鶏肉,白菜,卵,しいたけ'],
+    // 洋食 (10)
+    ['トーストとスクランブルエッグ', '食パン,卵,牛乳,バター,コーヒー'],
+    ['パンケーキ', '小麦粉,卵,牛乳,バター,メープルシロップ'],
+    ['ハンバーグセット', '合挽き肉,玉ねぎ,卵,パン粉,じゃがいも'],
+    ['オムライス', '卵,鶏肉,玉ねぎ,米,ケチャップ'],
+    ['ミートソースパスタ', 'パスタ,合挽き肉,玉ねぎ,トマト缶,にんにく'],
+    ['カルボナーラ', 'パスタ,卵,ベーコン,粉チーズ,黒胡椒'],
+    ['シーザーサラダ', 'レタス,粉チーズ,クルトン,ベーコン,ドレッシング'],
+    ['ビーフシチュー', '牛肉,玉ねぎ,人参,じゃがいも,デミグラス'],
+    ['ピザトースト', '食パン,ピザソース,チーズ,ベーコン,ピーマン'],
+    ['BLTサンド', '食パン,ベーコン,レタス,トマト,マヨネーズ'],
+    // 中華 (10)
+    ['チャーハン', '米,卵,長ねぎ,ハム,醤油'],
+    ['麻婆豆腐', '豆腐,豚ひき肉,長ねぎ,豆板醤,にんにく'],
+    ['餃子定食', '餃子,キャベツ,豚ひき肉,米,スープ'],
+    ['酢豚', '豚肉,玉ねぎ,ピーマン,人参,酢'],
+    ['青椒肉絲', '牛肉,ピーマン,たけのこ,オイスター,醤油'],
+    ['担々麺', '中華麺,豚ひき肉,芝麻醤,長ねぎ,ラー油'],
+    ['八宝菜', '白菜,豚肉,えび,うずら卵,きくらげ'],
+    ['回鍋肉', '豚バラ,キャベツ,長ねぎ,甜麺醤,にんにく'],
+    ['エビチリ', 'えび,長ねぎ,生姜,豆板醤,ケチャップ'],
+    ['中華粥', '米,鶏肉,生姜,長ねぎ,ごま油']
+  ];
+
+  function emptyWeek(name){
+    const cells = {};
+    DAYS.forEach((d, di) => {
+      SLOTS.forEach(s => { cells[di + '-' + s] = ''; });
+    });
+    return { name, cells };
+  }
+  function loadAll(){
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (Array.isArray(raw) && raw.length === MAX_WEEKS) return raw;
+    } catch(e){}
+    const init = [];
+    for (let i=0; i<MAX_WEEKS; i++) init.push(emptyWeek('プラン' + (i+1)));
+    return init;
+  }
+  function saveAll(arr){ localStorage.setItem(STORAGE_KEY, JSON.stringify(arr)); }
+  function getActive(){
+    const v = parseInt(localStorage.getItem(ACTIVE_KEY) || '0', 10);
+    return (v>=0 && v<MAX_WEEKS) ? v : 0;
+  }
+  function setActive(i){ localStorage.setItem(ACTIVE_KEY, String(i)); }
+
+  let weeks = loadAll();
+  let active = getActive();
+  function cur(){ return weeks[active]; }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  }
+
+  function renderWeekSel(){
+    const sel = $('week-sel');
+    sel.innerHTML = '';
+    weeks.forEach((w, i) => {
+      const filled = Object.values(w.cells).filter(v => v && v.trim()).length;
+      const opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = `${i+1}. ${w.name} (${filled}/21)`;
+      sel.appendChild(opt);
+    });
+    sel.value = String(active);
+  }
+
+  function renderPresetShow(){
+    const box = $('preset-show');
+    box.innerHTML = '';
+    PRESETS.forEach((p, i) => {
+      const span = document.createElement('div');
+      span.textContent = `${i+1}. ${p[0]}`;
+      box.appendChild(span);
+    });
+  }
+
+  function renderGrid(){
+    const body = $('grid-body');
+    body.innerHTML = '';
+    const w = cur();
+    DAYS.forEach((day, di) => {
+      const tr = document.createElement('tr');
+      tr.className = di % 2 ? 'bg-slate-900' : '';
+      const tdDay = document.createElement('td');
+      tdDay.className = 'p-1 font-bold text-amber-200 align-top';
+      tdDay.textContent = day;
+      tr.appendChild(tdDay);
+      SLOTS.forEach(slot => {
+        const td = document.createElement('td');
+        td.className = 'p-1 align-top';
+        const key = di + '-' + slot;
+        const idIn = `in-${di}-${slot}`;
+        const idSel = `sel-${di}-${slot}`;
+        td.innerHTML = `
+          <label for="${idSel}" class="sr-only">${day} ${SLOT_JP[slot]} プリセット</label>
+          <select id="${idSel}" class="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-xs mb-1" aria-label="${day} ${SLOT_JP[slot]} プリセット">
+            <option value="">プリセット...</option>
+            ${PRESETS.map((p,i) => `<option value="${i}">${escapeHtml(p[0])}</option>`).join('')}
+          </select>
+          <label for="${idIn}" class="sr-only">${day} ${SLOT_JP[slot]} 自由入力</label>
+          <input id="${idIn}" type="text" maxlength="40" value="${escapeHtml(w.cells[key]||'')}" placeholder="自由入力" class="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-xs" aria-label="${day} ${SLOT_JP[slot]} メニュー">`;
+        tr.appendChild(td);
+
+        // events
+        const sel = td.querySelector('#'+idSel);
+        const inp = td.querySelector('#'+idIn);
+        sel.addEventListener('change', () => {
+          if (sel.value === '') return;
+          inp.value = PRESETS[sel.value][0];
+          w.cells[key] = inp.value;
+          saveAll(weeks);
+          renderWeekSel();
+          sel.value = '';
+        });
+        inp.addEventListener('input', () => {
+          w.cells[key] = inp.value.slice(0,40);
+          saveAll(weeks);
+          renderWeekSel();
+        });
+      });
+      body.appendChild(tr);
+    });
+  }
+
+  // 買い物リスト生成: プリセット完全一致した献立から材料を集計
+  function generateShop(){
+    const w = cur();
+    const counter = {};
+    DAYS.forEach((day, di) => {
+      SLOTS.forEach(slot => {
+        const val = (w.cells[di + '-' + slot] || '').trim();
+        if (!val) return;
+        const match = PRESETS.find(p => p[0] === val);
+        if (match){
+          match[1].split(',').forEach(ing => {
+            const k = ing.trim();
+            if (k) counter[k] = (counter[k] || 0) + 1;
+          });
+        }
+      });
+    });
+    return counter;
+  }
+
+  function renderShop(){
+    const counter = generateShop();
+    const box = $('shop-list');
+    box.innerHTML = '';
+    const entries = Object.entries(counter).sort((a,b) => b[1] - a[1]);
+    if (entries.length === 0){
+      box.innerHTML = '<p class="text-slate-500 col-span-full">プリセット献立が選ばれていません。「リスト生成」前にグリッドにプリセットを反映してください。</p>';
+      return;
+    }
+    entries.forEach(([ing, cnt]) => {
+      const div = document.createElement('div');
+      div.className = 'bg-slate-900 border border-slate-700 rounded px-2 py-1 flex justify-between';
+      div.innerHTML = `<span>${escapeHtml(ing)}</span><span class="text-amber-300 font-bold">×${cnt}</span>`;
+      box.appendChild(div);
+    });
+  }
+
+  function exportMd(){
+    const w = cur();
+    const counter = generateShop();
+    const lines = [];
+    lines.push(`# 週次献立: ${w.name}`);
+    lines.push('');
+    lines.push('## 献立表');
+    lines.push('');
+    lines.push('| 曜日 | 朝 | 昼 | 夕 |');
+    lines.push('|------|-----|-----|-----|');
+    DAYS.forEach((day, di) => {
+      const m = w.cells[di+'-morning'] || '';
+      const l = w.cells[di+'-lunch'] || '';
+      const d = w.cells[di+'-dinner'] || '';
+      lines.push(`| ${day} | ${m} | ${l} | ${d} |`);
+    });
+    lines.push('');
+    lines.push('## 買い物リスト（プリセット献立由来・材料集計）');
+    const entries = Object.entries(counter).sort((a,b) => b[1] - a[1]);
+    if (entries.length === 0) lines.push('- （プリセット献立未選択）');
+    else entries.forEach(([ing, cnt]) => lines.push(`- ${ing} ×${cnt}`));
+    lines.push('');
+    lines.push('---');
+    lines.push('栄養価・カロリーは別途確認推奨。');
+    return lines.join('\n');
+  }
+
+  // events
+  $('week-sel').addEventListener('change', (e) => {
+    active = parseInt(e.target.value, 10);
+    setActive(active);
+    $('md-out').classList.add('hidden');
+    renderAll();
+  });
+  $('week-rename').addEventListener('click', () => {
+    const nm = prompt('プラン名:', cur().name);
+    if (nm && nm.trim()){
+      cur().name = nm.trim().slice(0,32);
+      saveAll(weeks); renderWeekSel();
+    }
+  });
+  $('week-clear').addEventListener('click', () => {
+    if (!confirm('このプランをリセットしますか？')) return;
+    weeks[active] = emptyWeek(cur().name);
+    saveAll(weeks); renderAll();
+  });
+  $('btn-shop').addEventListener('click', renderShop);
+  $('btn-md').addEventListener('click', () => {
+    const md = exportMd();
+    const out = $('md-out');
+    out.textContent = md;
+    out.classList.remove('hidden');
+  });
+
+  function renderAll(){ renderWeekSel(); renderGrid(); renderShop(); }
+  renderPresetShow();
+  renderAll();
+})();
+</script>
+</body>
+</html>
